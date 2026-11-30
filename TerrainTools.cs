@@ -44,4 +44,36 @@ public class TerrainTools
 
         return lerpZ * terrainHeight;
     }
+
+    /// <summary>
+    /// returns the interpolated height of the heightmap at local fractional point (u, v), scaled by h
+    /// </summary>
+    /// <param name="heights">2D height map with values 0-1</param>
+    /// <param name="h">real height to scale interpolated heightmap value by</param>
+    /// <param name="u">local x coordinate on height map from 0-1</param>
+    /// <param name="v">local y coordinate on height map from 0-1</param>
+    /// <returns></returns>
+    public static float GetTerrainHeightLocalThreadSafe(float[,] heights, float h, float u, float v)
+    {
+        if (u < 0 || u > 1 || v < 0 || v > 1) return 0;
+
+        int res = heights.GetLength(0); // this arr is always square
+
+        float uF = (u * (res - 1));
+        float vF = (v * (res - 1));
+
+        int uA = (int)uF;
+        int vA = (int)vF;
+
+        int uB = Mathf.Min(uA + 1, res - 1);
+        int vB = Mathf.Min(vA + 1, res - 1);
+
+        float uT = uF - uA;
+        float vT = vF - vA;
+
+        float lerp1 = Mathf.Lerp(heights[vA, uA], heights[vA, uB], uT);
+        float lerp2 = Mathf.Lerp(heights[vB, uA], heights[vB, uB], uT);
+
+        return Mathf.Lerp(lerp1, lerp2, vT) * h;
+    }
 }

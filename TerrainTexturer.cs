@@ -6,25 +6,24 @@ public class TerrainTexturer : MonoBehaviour
 {
     [Header("Component References")]
     [SerializeField] private terrainGen terrainGen;
-
     [SerializeField] public Terrain terrain;
 
-    [Header("Assets")]
-    [SerializeField] private Texture2D baseTexture;
-    [SerializeField] private Texture2D snowTexture;
-    [SerializeField] private Texture2D steepStoneTexture;
+    [System.Serializable]
+    public class TextureLayer
+    {
+        public Texture2D texture;
+        public float tileSize = 6f;  // world units
+        [Range(0, 1)] public float smoothness = 0.1f;
+
+        [HideInInspector] public int layer;
+    }
+
+    [Header("Layers")]
+    [SerializeField] private TextureLayer main;
+    [SerializeField] private TextureLayer snow;
 
     [Header("Settings")]
-    private int snowHeight = 40;
-
-    // Calculated
-    private TerrainData data;
-    private float[,] heightMap;
-    private float[,,] alphaMap;
-
-    private Dictionary<string, int> layers = new();
-
-    private int brushRadius = 1;
+    [SerializeField] private float snowHeight = 30f;
 
     public void Paint()
     {
@@ -34,119 +33,66 @@ public class TerrainTexturer : MonoBehaviour
             return;
         }
 
-        data = terrain.terrainData;
+        var data = terrain.terrainData;
+
         data.terrainLayers = new TerrainLayer[0];
+        MakeLayers(new TextureLayer[] {
+            main,
+            snow
+        });
 
-        AddLayer("base", baseTexture, (10, 10), true);
-        AddLayer("snow", snowTexture, (10, 10));
-        AddLayer("steep stone", steepStoneTexture, (10, 10));
-
+        int alphaRes = data.alphamapResolution;
         int heightRes = data.heightmapResolution;
-        heightMap = data.GetHeights(0, 0, heightRes, heightRes);
-        int alphaRes = data.alphamapResolution;
-        alphaMap = data.GetAlphamaps(0, 0, alphaRes, alphaRes);
 
-        brushRadius = Mathf.RoundToInt((float)alphaRes / heightRes * 1.1f);
-        brushRadius = Mathf.Clamp(brushRadius, 1, brushRadius);
+        float[,] heights = data.GetHeights(0, 0, heightRes, heightRes);
+        float height = data.size.y;
 
-        PaintSteepRock();
-        PaintSnow();
+        float[,,] alphas = data.GetAlphamaps(0, 0, alphaRes, alphaRes);
 
-        data.SetAlphamaps(0, 0, alphaMap);
-    }
-
-    private void PaintSteepRock()
-    {
-        for (int i = 0; i < heightMap.GetLength(0); i++)
+        for (int y = 0; y < alphaRes; y++)
         {
-            for (int j = 0; j < heightMap.GetLength(1); j++)
+            float v = (float)y / (alphaRes - 1);
+
+            for (int x = 0; x < alphaRes; x++)
             {
-                float mx = (j + terrainGen.offset.x) / terrainGen.mountainScale;
-                float my = (i + terrainGen.offset.y) / terrainGen.mountainScale;
+                float u = (float)x / (alphaRes - 1);
 
-                var mtnMsk = terrainGen.mountainMask(mx, my);
+                float interHeight = TerrainTools.GetTerrainHeightLocalThreadSafe(heights, height, u, v);
 
-                if (mtnMsk > 0.1f)
+                if (interHeight > snowHeight)
                 {
-                    (int x, int y) = HeightMapToAlphaMap(i, j);
-
-                    PaintAlphaMap(layers["steep stone"], x, y, brushRadius, 1);
+                    PaintAlpha(alphas, x, y, snow.layer, 1);
                 }
             }
         }
+
+        data.SetAlphamaps(0, 0, alphas);
     }
 
-    private void PaintSnow()
+    private void PaintAlpha(float[,,] alphas, int x, int y, int layer, float value)
     {
-        for (int i = 0; i < heightMap.GetLength(0); i++)
-        {
-            for (int j = 0;  j < heightMap.GetLength(1); j++)
-            {
-                if (heightMap[i, j] * data.size.y > snowHeight)
-                {
-                    (int x, int y) = HeightMapToAlphaMap(i, j);
+        value = Mathf.Clamp01(value);
+        float remaining = 1 - value;
 
-                    PaintAlphaMap(layers["snow"], x, y, brushRadius, 1);
-                }
-            }
+        for (int i = 0; i < alphas.GetLength(2); i++)
+        {
+            if (i != layer)
+                alphas[y, x, i] *= remaining;
+            else
+                alphas[y, x, i] = value;
         }
     }
 
-    private void AddLayer(string name, Texture2D texture, (int x, int y) tileSize, bool resetLayers = false)
+    private void MakeLayers(TextureLayer[] layers)
     {
-        var layer = new TerrainLayer
+        for (int i = 0; i < layers.Length; i++)
+            layers[i].layer = i;
+
+        terrain.terrainData.terrainLayers = layers.Select(layer => new TerrainLayer
         {
-            diffuseTexture = texture,
-            tileSize = new Vector2(tileSize.x, tileSize.y)
-        };
-
-        if (resetLayers)
-        {
-            data.terrainLayers = new TerrainLayer[] { layer };
-            layers = new();
-        }
-        else
-        {
-            data.terrainLayers = data.terrainLayers.Append(layer).ToArray();
-        }
-
-        layers[name] = layers.Count;
-    }
-
-    private void PaintAlphaMap(int layerIndex, int x, int y, int radius, float value)
-    {
-        int res = data.alphamapResolution;
-
-        for (int i = Mathf.Max(x-radius, 0); i < Mathf.Min(x+radius, res); i++)
-        {
-            for (int j = Mathf.Max(y-radius, 0); j < Mathf.Min(y+radius, res); j++)
-            {
-                alphaMap[i, j, layerIndex] = value;
-
-                float dampening = 1 - value;
-
-                for (int l = 0; l < layers.Count; l++)
-                {
-                    if (l == layerIndex) continue;
-
-                    alphaMap[i, j, l] *= dampening;
-                }
-            }
-        }
-    }
-
-    private (int, int) HeightMapToAlphaMap(int heightX, int heightY)
-    {
-        float fractionX = (float)heightX / (data.heightmapResolution - 1);
-        float fractionY = (float)heightY / (data.heightmapResolution - 1);
-
-        int alphaRes = data.alphamapResolution;
-        int alphaX = (int)(fractionX * (alphaRes - 1));
-        int alphaY = (int)(fractionY * (alphaRes - 1));
-
-        alphaX = Mathf.Clamp(alphaX, 0, alphaRes - 1);
-        alphaY = Mathf.Clamp(alphaY, 0, alphaRes - 1);
-
-        return (alphaX, alphaY);
+            diffuseTexture = layer.texture,
+            smoothness = layer.smoothness,
+            tileSize = new Vector2(layer.tileSize, layer.tileSize)
+        }).ToArray();
     }
 }
