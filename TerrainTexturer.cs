@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using System;
 
 public class TerrainTexturer : MonoBehaviour
 {
@@ -20,10 +21,19 @@ public class TerrainTexturer : MonoBehaviour
 
     [Header("Layers")]
     [SerializeField] private TextureLayer main;
+    [SerializeField] private TextureLayer rock;
     [SerializeField] private TextureLayer snow;
 
     [Header("Settings")]
-    [SerializeField] private float snowHeight = 30f;
+    [SerializeField] private float snowHeightLeast = 40f;
+    [SerializeField] private float snowHeightMax = 50f;
+    [SerializeField] private float snowHeightVariation = 10f;
+    [SerializeField] private float rockSlopeLeast = 25f;
+    [SerializeField] private float rockSlopeMax = 60f;
+
+
+    // stop terrain layers from being garbage collected
+    TextureLayer[] layers = new TextureLayer[0];
 
     public void Paint()
     {
@@ -35,9 +45,9 @@ public class TerrainTexturer : MonoBehaviour
 
         var data = terrain.terrainData;
 
-        data.terrainLayers = new TerrainLayer[0];
-        MakeLayers(new TextureLayer[] {
+        MakeLayers(data, new TextureLayer[] {
             main,
+            rock,
             snow
         });
 
@@ -49,6 +59,8 @@ public class TerrainTexturer : MonoBehaviour
 
         float[,,] alphas = data.GetAlphamaps(0, 0, alphaRes, alphaRes);
 
+        var snowSeed = UnityEngine.Random.Range(0f, 1000f);
+
         for (int y = 0; y < alphaRes; y++)
         {
             float v = (float)y / (alphaRes - 1);
@@ -57,12 +69,39 @@ public class TerrainTexturer : MonoBehaviour
             {
                 float u = (float)x / (alphaRes - 1);
 
-                float interHeight = TerrainTools.GetTerrainHeightLocalThreadSafe(heights, height, u, v);
+                // Mountain rock
 
-                if (interHeight > snowHeight)
-                {
-                    PaintAlpha(alphas, x, y, snow.layer, 1);
-                }
+                float mx = (u * (heightRes - 1) + terrainGen.offset.x) / terrainGen.mountainScale;
+                float my = (v * (heightRes - 1) + terrainGen.offset.y) / terrainGen.mountainScale;
+                float mountainMask = terrainGen.mountainMask(mx, my);
+
+                float slope = data.GetSteepness(u, v);
+
+                float rockAmount = Mathf.InverseLerp(
+                    rockSlopeLeast*(1-mountainMask), rockSlopeMax*(1-mountainMask), slope
+                    );
+
+                PaintAlpha(alphas, x, y, rock.layer, rockAmount);
+
+                // Snow
+                float sampleHeight = TerrainTools.GetTerrainHeightLocalThreadSafe(
+                    heights, height, u, v);
+
+                float snowOffsetFrequency = data.size.x * 0.04f;
+
+                float snowOffset = (Mathf.PerlinNoise(snowSeed + u * snowOffsetFrequency, snowSeed + v * snowOffsetFrequency) - 0.5f) * snowHeightVariation;
+
+
+                float snowAmount = Mathf.SmoothStep(0, 1,
+                    Mathf.InverseLerp(
+                        snowHeightLeast+snowOffset, 
+                        snowHeightMax+snowOffset, 
+                        sampleHeight
+                        )
+                    );
+
+
+                PaintAlpha(alphas, x, y, snow.layer, snowAmount);
             }
         }
 
@@ -83,12 +122,15 @@ public class TerrainTexturer : MonoBehaviour
         }
     }
 
-    private void MakeLayers(TextureLayer[] layers)
+    private void MakeLayers(TerrainData data, TextureLayer[] newLayers)
     {
-        for (int i = 0; i < layers.Length; i++)
-            layers[i].layer = i;
+        data.terrainLayers = new TerrainLayer[0];
+        layers = newLayers;
 
-        terrain.terrainData.terrainLayers = layers.Select(layer => new TerrainLayer
+        for (int i = 0; i < newLayers.Length; i++)
+            newLayers[i].layer = i;
+
+        terrain.terrainData.terrainLayers = newLayers.Select(layer => new TerrainLayer
         {
             diffuseTexture = layer.texture,
             smoothness = layer.smoothness,

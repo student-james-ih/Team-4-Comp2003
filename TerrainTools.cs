@@ -2,6 +2,14 @@ using UnityEngine;
 
 public class TerrainTools
 {
+    /// <summary>
+    /// Returns sampled terrain height from heightmap at (worldX, worldZ)
+    /// </summary>
+    /// <param name="terrain">Terrain component to sample from</param>
+    /// <param name="heights">height map of terrain component</param>
+    /// <param name="worldX">x world position to sample from</param>
+    /// <param name="worldZ">z world position to sample from</param>
+    /// <returns></returns>
     public static float GetTerrainHeight(Terrain terrain, float[,] heights, float worldX, float worldZ)
     {
         var data = terrain.terrainData;
@@ -10,39 +18,28 @@ public class TerrainTools
             heights, data.size.x, data.size.y, (pos.x, pos.z), worldX, worldZ);
     }
 
+    /// <summary>
+    /// z
+    /// </summary>
+    /// <param name="heights">height map of terrain</param>
+    /// <param name="terrainSize">horizontal size of terrain</param>
+    /// <param name="terrainHeight">vertical size of terrain</param>
+    /// <param name="terrainOrigin">position of terrain</param>
+    /// <param name="worldX">x world position of sample point</param>
+    /// <param name="worldZ">z world position of sample point</param>
+    /// <returns></returns>
     public static float GetTerrainHeightThreadSafe(
         float[,] heights, float terrainSize, float terrainHeight,
-        (float x, float y) terrainOrigin,
+        (float x, float z) terrainOrigin,
         float worldX, float worldZ)
     {
-        int res = heights.GetLength(0);
-
         float localX = worldX - terrainOrigin.x;
-        float resX = (localX / terrainSize) * (res - 1);
-        if (resX < 0) resX = 0;
+        float localZ = worldZ - terrainOrigin.z;
 
-        float localZ = worldZ - terrainOrigin.y;
-        float resZ = (localZ / terrainSize) * (res - 1);
-        if (resZ < 0) resZ = 0;
+        float fractionalX = localX / terrainSize;
+        float fractionalZ = localZ / terrainSize;
 
-        int xA = (int)(resX);
-        int zA = (int)(resZ);
-
-        int xB = Mathf.Min(xA + 1, res - 1);
-        int zB = Mathf.Min(zA + 1, res - 1);
-
-        // heights is indexed [z, x]
-
-        float hAA = heights[zA, xA];
-        float hBA = heights[zB, xA];
-        float hAB = heights[zA, xB];
-        float hBB = heights[zB, xB];
-
-        float lerpX1 = Mathf.Lerp(hAA, hAB, resX - xA);
-        float lerpX2 = Mathf.Lerp(hBA, hBB, resX - xA);
-        float lerpZ = Mathf.Lerp(lerpX1, lerpX2, resZ - zA);
-
-        return lerpZ * terrainHeight;
+        return GetTerrainHeightLocalThreadSafe(heights, terrainHeight, fractionalX, fractionalZ);
     }
 
     /// <summary>
@@ -50,8 +47,8 @@ public class TerrainTools
     /// </summary>
     /// <param name="heights">2D height map with values 0-1</param>
     /// <param name="h">real height to scale interpolated heightmap value by</param>
-    /// <param name="u">local x coordinate on height map from 0-1</param>
-    /// <param name="v">local y coordinate on height map from 0-1</param>
+    /// <param name="u">local x point on height map from 0-1</param>
+    /// <param name="v">local y point on height map from 0-1</param>
     /// <returns></returns>
     public static float GetTerrainHeightLocalThreadSafe(float[,] heights, float h, float u, float v)
     {
