@@ -53,10 +53,11 @@ public class terrainGen : MonoBehaviour
     void Start()
     {
         var terrain = generateMap();
+        Debug.Log("Terrain generation finished");
 
         painter.Paint();
 
-        /*
+        
         try
         {
             _ = cities.Build(terrain);
@@ -65,7 +66,7 @@ public class terrainGen : MonoBehaviour
         {
             Debug.LogError(e.Message);
         }
-        */
+        
     }
 
     private void OnValidate()
