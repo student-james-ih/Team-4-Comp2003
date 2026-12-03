@@ -14,7 +14,9 @@ public class TerrainTexturer : MonoBehaviour
     public class TextureLayer
     {
         public Texture2D texture;
+        public Texture2D normal;
         public float tileSize = 6f;  // world units
+        [Range(0, 1)] public float normalStrength;
         [Range(0, 1)] public float smoothness = 0.1f;
 
         [HideInInspector] public int layer;
@@ -27,8 +29,10 @@ public class TerrainTexturer : MonoBehaviour
     //
 
     [Header("Layers")]
-    [SerializeField] private TextureLayer main;
-    [SerializeField] private TextureLayer rock;
+    [SerializeField] private TextureLayer mainA;
+    [SerializeField] private TextureLayer mainB;
+    [SerializeField] private TextureLayer rockA;
+    [SerializeField] private TextureLayer rockB;
     [SerializeField] private TextureLayer snow;
 
     [Header("Rock")]
@@ -80,8 +84,10 @@ public class TerrainTexturer : MonoBehaviour
         //
 
         MakeLayers(data, new TextureLayer[] {
-            main,
-            rock,
+            mainA,
+            mainB,
+            rockA,
+            rockB,
             snow
         });
 
@@ -103,6 +109,10 @@ public class TerrainTexturer : MonoBehaviour
             {
                 float u = (float)x / (alphaRes - 1);
 
+                // Blend mainB texture into ground before applying other textures
+                PaintAlpha(alphas, x, y, mainB.layer, 0.5f);
+
+
                 float slope = data.GetSteepness(u, v);
 
                 // Mountain rock
@@ -115,7 +125,7 @@ public class TerrainTexturer : MonoBehaviour
                     rockSlopeLeast*(1-mountainMask), rockSlopeMax*(1-mountainMask), slope
                     );
 
-                PaintAlpha(alphas, x, y, rock.layer, rockAmount);
+                PaintDualAlphas(alphas, x, y, rockA.layer, rockAmount*0.5f, rockB.layer, rockAmount * 0.5f);
 
                 // Snow
 
@@ -158,6 +168,27 @@ public class TerrainTexturer : MonoBehaviour
                 alphas[y, x, i] = value;
         }
     }
+    private void PaintDualAlphas(float[,,] alphas, int x, int y, int layer1, float value1, int layer2, float value2)
+    {
+        value1 = Mathf.Clamp01(value1);
+        value2 = Mathf.Clamp01(value2);
+
+#if UNITY_EDITOR
+        if (value1 + value2 > 1) Debug.LogWarning("alpha paint values exceed 1");
+#endif
+
+        float remaining = 1 - (value1 + value2);
+
+        for (int i = 0; i < alphas.GetLength(2); i++)
+        {
+            if (i == layer1)
+                alphas[y, x, i] = value1;
+            else if (i == layer2)
+                alphas[y, x, i] = value2;
+            else
+                alphas[y, x, i] *= remaining;
+        }
+    }
 
     private void MakeLayers(TerrainData data, TextureLayer[] newLayers)
     {
@@ -169,8 +200,10 @@ public class TerrainTexturer : MonoBehaviour
         terrain.terrainData.terrainLayers = newLayers.Select(layer => new TerrainLayer
         {
             diffuseTexture = layer.texture,
+            normalMapTexture = layer.normal,
             smoothness = layer.smoothness,
-            tileSize = new Vector2(layer.tileSize, layer.tileSize)
+            normalScale = layer.normalStrength,
+            tileSize = new Vector2(layer.tileSize, layer.tileSize),
         }).ToArray();
     }
 }
