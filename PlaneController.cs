@@ -3,10 +3,10 @@ using UnityEngine;
 [RequireComponent (typeof(Plane))]
 public class PlaneController : MonoBehaviour
 {
-                                    // working values
+                                            // working values
     [Header("Thurst")]
-    public float Throttle;          // 5
-    public float maxThrust;         // 5000
+    public float Throttle;                  // 5
+    public float maxThrust;                 // 5000
 
     [Header("Angle of Attack")]
     public float AOAPitch;
@@ -19,18 +19,24 @@ public class PlaneController : MonoBehaviour
     public AnimationCurve dragBottom;
     public AnimationCurve dragForward;
     public AnimationCurve dragBack;
-    public float inducedDrag;       // 0.02
+    public float inducedDrag;               // 0.02
 
     [Header("Lift")]
-    public float liftPower;         // 0.05
+    public float liftPower;                 // 0.05
     public AnimationCurve liftAOACurve;
-    public float rudderPower;       // 0.01
+    public float rudderPower;               // 0.01
     public AnimationCurve rudderAOACurve;
 
     [Header("Flaps")]
-    public bool flapsDeployed;      // 1
-    public float flapsLiftPower;    // 5
-    public float flapsAOABias;      // 5
+    public bool flapsDeployed;              // 1
+    public float flapsLiftPower;            // 5
+    public float flapsAOABias;              // 5
+
+    [Header("Steering")]
+    public Vector3 controlInput;
+    public Vector3 turnSpeed;               // 30 15 270
+    public Vector3 turnAcceleration;        // 60 30 540
+    public AnimationCurve steeringCurve;
 
     public Rigidbody rb { get; private set; }
     public Vector3 Velocity { get; private set; }
@@ -110,6 +116,13 @@ public class PlaneController : MonoBehaviour
         return lift + inducedDragVector;
     }
 
+    float CalculateSteering(float dt, float angularVelocity, float targetVelocity, float acceleration)
+    {
+        var velocityDiff = targetVelocity - angularVelocity;
+        var accel = acceleration * dt;
+        return Mathf.Clamp(velocityDiff, -accel, accel);
+    }
+
     void UpdateThrust()
     {
         rb.AddRelativeForce(Throttle * maxThrust * Vector3.forward);
@@ -154,6 +167,23 @@ public class PlaneController : MonoBehaviour
         rb.AddRelativeForce(yawForce);
     }
 
+    void UpdateSteering(float dt)
+    {
+        var speed = Mathf.Max(0, LocalVelocity.z);
+        var steeringPower = steeringCurve.Evaluate(speed);
+
+        var targetAV = Vector3.Scale(controlInput, turnSpeed * steeringPower);
+        var av = LocalAngularVelocity * Mathf.Rad2Deg;
+
+        var correction = new Vector3(
+            CalculateSteering(dt, av.x, targetAV.x, turnAcceleration.x * steeringPower),
+            CalculateSteering(dt, av.y, targetAV.y, turnAcceleration.y * steeringPower),
+            CalculateSteering(dt, av.z, targetAV.z, turnAcceleration.z * steeringPower)
+            );
+
+        rb.AddRelativeTorque(correction * Mathf.Deg2Rad, ForceMode.VelocityChange);
+    }
+
     void FixedUpdate()
     {
         float dt = Time.fixedDeltaTime;
@@ -165,5 +195,6 @@ public class PlaneController : MonoBehaviour
         UpdateThrust();
         UpdateDrag();
         UpdateLift();
+        UpdateSteering(dt);
     }
 }
