@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using static BuildingTextureTest;
 
 namespace CityGen
 {
@@ -8,27 +9,75 @@ namespace CityGen
 
     public class City3DGen : MonoBehaviour
     {
+        [Header("Testing")]
+        private CityMap blueprint = null;
+        [SerializeField] private bool regenerateMesh;
+
         [Header("Settings")]
         [SerializeField] private Material buildingMaterial;
         [SerializeField] private Material streetMaterial;
 
+        [Header("Building Styles")]
+        [SerializeField] Style office = new(0, 2, 1);
+        [SerializeField] Style shop = new(0, 2, 1);
+        [SerializeField] Style apartment = new(0, 2, 1);
+        [SerializeField] Style terrace = new(0, 2, 1);
+        [SerializeField] Style house = new(0, 2, 1);
+        [SerializeField] Style warehouse = new(0, 2, 1);
+        [SerializeField] Style industrialUnit = new(0, 2, 1);
+
+        private Dictionary<BuildingKind, Style> styles;
+
         private static int tileSize = 1;
+        private static int floorHeight = 1;
 
         private CityLODManager LOD => CityLODManager.Instance;
 
         // Set in Consume
+        private static Vector3 centre;
         private static Vector3 origin;
         private static Terrain terrain;
         private static float[,] heightMap;
 
-        public void ApplySettings(int tileSize)
+        private void Update()
+        {
+            if (regenerateMesh)
+            {
+                regenerateMesh = false;
+
+                LOD.BuildingChunks.Destroy();
+                LOD.StreetChunks.Destroy();
+
+                Consume(blueprint, terrain, heightMap, centre);
+            }
+        }
+
+        private void Awake()
+        {
+            styles = new Dictionary<BuildingKind, Style>
+            {
+                {BuildingKind.Office, office },
+                {BuildingKind.Shop, shop },
+                {BuildingKind.Apartment, apartment },
+                {BuildingKind.Terrace, terrace },
+                {BuildingKind.House, house },
+                {BuildingKind.Warehouse, warehouse },
+                {BuildingKind.IndustrialUnit, industrialUnit },
+            };
+        }
+
+        public void ApplySettings(int tileSize, int floorHeight)
         {
             City3DGen.tileSize = tileSize;
+            City3DGen.floorHeight = floorHeight;
         }
 
         public void Consume(CityMap map, Terrain terrain, float[,] heightMap, Vector3? centre = null)
         {
-            origin = (centre ?? Vector3.zero) - V3(map.Width/2, map.Height/2) * tileSize;
+            blueprint = map;
+
+            City3DGen.centre = centre ?? Vector3.zero;
+            City3DGen.origin = City3DGen.centre - V3(map.Width/2, map.Height/2) * tileSize;
             City3DGen.terrain = terrain;
             City3DGen.heightMap = heightMap;
 
@@ -63,8 +112,9 @@ namespace CityGen
             LOD.BuildingChunks.Build(buildingMaterial);
         }
 
-        private void MeshBuilding(Building building, Frame frame, List<Vector3> verts, List<int> tris)
+        private void MeshBuilding(Building building, Frame frame, List<Vertex> verts, List<int> tris)
         {
+            int floors = building.MaxFloors;
             var firstTile = building.LocalTiles[0];
             int lowX = firstTile.X;
             int lowY = firstTile.Y;
@@ -78,6 +128,60 @@ namespace CityGen
                 if (bt.X > highX) highX = bt.X;
                 if (bt.Y > highY) highY = bt.Y;
             }
+
+            (double x, double y) W(double x, double y) => frame.ToWorld(x, y);
+
+            Vector3[] corners = new Vector3[4]
+            {
+                Terrain(W(lowX, lowY)),
+                Terrain(W(lowX, highY)),
+                Terrain(W(highX, highY)),
+                Terrain(W(highX, lowY))
+            };
+
+            float terrainLowest = corners[0].y;
+            float terrainHighest = corners[0].y;
+            foreach (var p in corners)
+            {
+                if (p.y < terrainLowest)
+                    terrainLowest = p.y;
+                else if (p.y  > terrainHighest)
+                    terrainHighest = p.y;
+            }
+
+            float wallTop = terrainHighest + floors * floorHeight;
+
+            Style style = styles[building.Kind];
+
+            MeshWall(
+                (corners[1].x, corners[1].z), (corners[0].x, corners[0].z), 
+                terrainLowest, terrainHighest, floors,
+                verts, tris, style
+                );
+            MeshWall(
+                (corners[2].x, corners[2].z), (corners[1].x, corners[1].z),
+                terrainLowest, terrainHighest, floors,
+                verts, tris, style
+                );
+            MeshWall(
+                (corners[3].x, corners[3].z), (corners[2].x, corners[2].z),
+                terrainLowest, terrainHighest, floors,
+                verts, tris, style
+                );
+            MeshWall(
+                (corners[0].x, corners[0].z), (corners[3].x, corners[3].z),
+                terrainLowest, terrainHighest, floors,
+                verts, tris, style
+                );
+
+            MeshRoof(
+                new Vector3(corners[1].x, wallTop, corners[1].z),
+                new Vector3(corners[2].x, wallTop, corners[2].z),
+                new Vector3(corners[3].x, wallTop, corners[3].z),
+                new Vector3(corners[0].x, wallTop, corners[0].z),
+                verts, tris, style);
+
+            /*
 
             // Making every building a cube initially
 
@@ -122,6 +226,146 @@ namespace CityGen
                     Terrain(W(highX, highY), building.MaxFloors),
                     Terrain(W(highX, highY)),
                     Vector3.forward, verts, tris);
+            */
+        }
+
+        void MeshRoof(Vector3 a, Vector3 b, Vector3 c, Vector3 d, List<Vertex> verts, List<int> tris,
+        Style style)
+        {
+            Vector3 normal = Vector3.up;
+
+            int i = verts.Count;
+
+            float repeatsA = Vector2.Distance(new Vector2(b.x, b.z), new Vector2(c.x, c.z)) / style.TileWidth;
+            repeatsA = Mathf.Max(1, Mathf.Round(repeatsA));
+            float repeatsB = Vector2.Distance(new Vector2(a.x, a.z), new Vector2(b.x, b.z)) / style.TileWidth;
+            repeatsB = Mathf.Max(1, Mathf.Round(repeatsB));
+
+            Vector3 uv1 = new(
+                style.Id,
+                (int)Region.Roof
+                );
+
+            verts.Add(new Vertex(
+                pos: a,
+                normal: normal,
+                uv0: new Vector2(0, 0),
+                uv1: uv1
+                ));
+
+            verts.Add(new Vertex(
+                pos: b,
+                normal: normal,
+                uv0: new Vector2(0, repeatsB),
+                uv1: uv1
+                ));
+
+            verts.Add(new Vertex(
+                pos: c,
+                normal: normal,
+                uv0: new Vector2(repeatsA, repeatsB),
+                uv1: uv1
+                ));
+
+            verts.Add(new Vertex(
+                pos: d,
+                normal: normal,
+                uv0: new Vector2(repeatsA, 0),
+                uv1: uv1
+                ));
+
+            tris.Add(i);
+            tris.Add(i + 1);
+            tris.Add(i + 2);
+
+            tris.Add(i);
+            tris.Add(i + 2);
+            tris.Add(i + 3);
+        }
+
+        void MeshWall((float x, float z) a, (float x, float z) b, 
+            float foundationBaseHeight, float foundationTopHeight, int floors,
+            List<Vertex> verts, List<int> tris, Style style)
+        {
+            float wallTopHeight = foundationTopHeight + floors * floorHeight;
+
+            // Base verts that are at the bottom of the foundation.
+            // The intention is that one of these will clip the terrain, instead of using more vertices
+            // to follow the terrain exactly.
+            Vector3 a1 = new(a.x, foundationBaseHeight, a.z);
+            Vector3 b1 = new(b.x, foundationBaseHeight, b.z);
+
+            // Verts that are at the top of the foundation.
+            Vector3 a2 = new(a.x, foundationTopHeight, a.z);
+            Vector3 b2 = new(b.x, foundationTopHeight, b.z);
+
+            // Verts that are at the top of the wall.
+            Vector3 a3 = new(a.x, wallTopHeight, a.z);
+            Vector3 b3 = new(b.x, wallTopHeight, b.z);
+
+            Vector3 normal = Vector3.Cross(Vector3.up, b1 - a1).normalized;
+
+            MeshWallQuad(a1, a2, b2, b1, verts, tris, normal, style, Region.Foundation); // foundation
+            MeshWallQuad(a2, a3, b3, b2, verts, tris, normal, style, Region.Wall); // main wall
+        }
+
+        void MeshWallQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d,
+        List<Vertex> verts, List<int> tris, Vector3 normal, Style style, Region region)
+        {
+            int i = verts.Count;
+
+            Vector2 uv1 = new(style.Id, (int)region);
+
+            float quadheight = b.y - a.y;
+            float tileHeight = style.FloorsPerTile * floorHeight;
+
+            float verticalRepeats = quadheight / tileHeight;
+
+            if (region != Region.Foundation)
+                verticalRepeats = Mathf.Max(Mathf.Round(verticalRepeats), 1);
+
+            int horizontalRepeats = Mathf.Max(1,
+                Mathf.RoundToInt(
+                    (float) Vector2.Distance(
+                        new Vector2(a.x, a.z), 
+                        new Vector2(d.x, d.z)) / style.TileWidth
+                ));
+
+            verts.Add(new Vertex(
+                pos: a,
+                normal: normal,
+                uv0: new Vector2(0, 0),
+                uv1: uv1
+                ));
+
+            verts.Add(new Vertex(
+                pos: b,
+                normal: normal,
+                uv0: new Vector2(0, verticalRepeats),
+                uv1: uv1
+                ));
+
+            verts.Add(new Vertex(
+                pos: c,
+                normal: normal,
+                uv0: new Vector2(horizontalRepeats, verticalRepeats),
+                uv1: uv1
+                ));
+
+            verts.Add(new Vertex(
+                pos: d,
+                normal: normal,
+                uv0: new Vector2(horizontalRepeats, 0),
+                uv1: uv1
+                ));
+
+            tris.Add(i);
+            tris.Add(i + 1);
+            tris.Add(i + 2);
+
+            tris.Add(i);
+            tris.Add(i + 2);
+            tris.Add(i + 3);
         }
 
         #endregion
@@ -190,7 +434,7 @@ namespace CityGen
             if (!lookup.TryGetValue(key, out int index))
             {
                 index = chunk.Verts.Count;
-                chunk.Verts.Add(surface.Position(p));
+                chunk.Verts.Add(new Vertex(surface.Position(p)));
                 lookup[key] = index;
             }
             return index;
@@ -535,26 +779,6 @@ namespace CityGen
             tris.Add(i + 3);
         }
 
-        private void MeshTri(
-            Vector3 a, Vector3 b, Vector3 c, Vector3 normal,
-            List<Vector3> verts, List<int> tris)
-        {
-            if (Vector3.Dot(Vector3.Cross(b - a, c - a), normal) < 0f)
-            {
-                (a, b) = (b, a); // 'flip winding'
-            }
-
-            int i = verts.Count; // setting indes to end of verts instead of 0 as it may already contain data
-
-            verts.Add(a);
-            verts.Add(b);
-            verts.Add(c);
-
-            tris.Add(i);
-            tris.Add(i + 1);
-            tris.Add(i + 2);
-        }
-
         #endregion
 
         // Converts x, y, h into Vector3 format. h = height.
@@ -573,16 +797,15 @@ namespace CityGen
         }
         private static Vector3 World(double x, double y, int h = 0) => World((x, y), h);
 
-        // Maps a Frame's local point (x, y) & h into a final Vector3 world position, accounting for the current
-        // heightmap and terrain.
+        // Maps a blueprint's point (x, y) & h into a world position, accounting for the current
+        // heightmap and terrain at that position.
         // (x, y) = local tile's point in frame
-        // h = height: additional vertical offset applied to vector
-        // frame = the frame the point belongs to
+        // h = additional vertical offset to be applied applied to vector
         private static Vector3 Terrain((double x, double y) point, int h = 0)
         {
             var wrld = World(point.x, point.y, h);
 
-            return wrld + Vector3.up * CityBuilder.GetTerrainHeight(terrain, heightMap, wrld.x, wrld.z);
+            return wrld + Vector3.up * TerrainTools.GetTerrainHeight(terrain, heightMap, wrld.x, wrld.z);
         }
         private static Vector3 Terrain(double x, double y, int h = 0) =>
             Terrain((x, y), h);
