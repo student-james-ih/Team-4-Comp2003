@@ -38,6 +38,11 @@ public class PlaneController : MonoBehaviour
     public Vector3 turnAcceleration;        // 60 30 540
     public AnimationCurve steeringCurve;
 
+    [Header("Flight Control Parameters")]
+    public Vector3 inputAcceleration;       // 0.02 0.05 0.005
+    public Vector3 inputLimits;             // 0.75 2 0.5
+    public Vector3 correctionStrength;      // 0.25 0.5 0.1
+
     public Rigidbody rb { get; private set; }
     public Vector3 Velocity { get; private set; }
     public Vector3 GForce { get; private set; }
@@ -50,6 +55,21 @@ public class PlaneController : MonoBehaviour
     void Awake()
     {
         rb = GetComponent<Rigidbody>();
+    }
+
+    void HandleInput()
+    {
+        if (Input.GetKey(KeyCode.W)) { controlInput.x = Mathf.Clamp(controlInput.x += inputAcceleration.x, -inputLimits.x, inputLimits.x); }
+        else if (Input.GetKey(KeyCode.S)) { controlInput.x = Mathf.Clamp(controlInput.x -= inputAcceleration.x, -inputLimits.x, inputLimits.x); }
+        else { controlInput.x = Mathf.MoveTowards(controlInput.x, 0f, correctionStrength.x * Time.deltaTime); }
+
+        if (Input.GetKey(KeyCode.RightArrow)) { controlInput.y = Mathf.Clamp(controlInput.y += inputAcceleration.y, -inputLimits.y, inputLimits.y); }
+        else if (Input.GetKey(KeyCode.LeftArrow)) { controlInput.y = Mathf.Clamp(controlInput.y -= inputAcceleration.y, -inputLimits.y, inputLimits.y); }
+        else { controlInput.y = Mathf.MoveTowards(controlInput.y, 0f, correctionStrength.y * Time.deltaTime); }
+
+        if (Input.GetKey(KeyCode.A)) { controlInput.z = Mathf.Clamp(controlInput.z += inputAcceleration.z, -inputLimits.z, inputLimits.z); }
+        else if (Input.GetKey(KeyCode.D)) { controlInput.z = Mathf.Clamp(controlInput.z -= inputAcceleration.z, -inputLimits.z, inputLimits.z); }
+        else { controlInput.z = Mathf.MoveTowards(controlInput.z, 0f, correctionStrength.z * Time.deltaTime); }
     }
 
     void CalculateState(float dt)
@@ -192,9 +212,14 @@ public class PlaneController : MonoBehaviour
         CalculateAOA();
         CalculateGForce(dt);
 
+        HandleInput();
+
         UpdateThrust();
         UpdateDrag();
         UpdateLift();
         UpdateSteering(dt);
+
+        // Implement G Force Limiter
+
     }
 }
