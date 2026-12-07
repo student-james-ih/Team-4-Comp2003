@@ -3,9 +3,34 @@ using UnityEngine;
 [RequireComponent (typeof(Plane))]
 public class PlaneController : MonoBehaviour
 {
+                                    // working values
     [Header("Thurst")]
-    public float Throttle;
-    public float maxThrust;
+    public float Throttle;          // 5
+    public float maxThrust;         // 5000
+
+    [Header("Angle of Attack")]
+    public float AOAPitch;
+    public float AOAYaw;
+
+    [Header("Drag")]
+    public AnimationCurve dragRight;
+    public AnimationCurve dragLeft;
+    public AnimationCurve dragTop;
+    public AnimationCurve dragBottom;
+    public AnimationCurve dragForward;
+    public AnimationCurve dragBack;
+    public float inducedDrag;       // 0.02
+
+    [Header("Lift")]
+    public float liftPower;         // 0.05
+    public AnimationCurve liftAOACurve;
+    public float rudderPower;       // 0.01
+    public AnimationCurve rudderAOACurve;
+
+    [Header("Flaps")]
+    public bool flapsDeployed;      // 1
+    public float flapsLiftPower;    // 5
+    public float flapsAOABias;      // 5
 
     public Rigidbody rb { get; private set; }
     public Vector3 Velocity { get; private set; }
@@ -15,11 +40,6 @@ public class PlaneController : MonoBehaviour
     public Vector3 LocalAngularVelocity { get; private set; }
 
     Vector3 lastVelocity;
-
-
-    [Header("Angle of Attack")]
-    public float AOAPitch;
-    public float AOAYaw;
 
     void Awake()
     {
@@ -43,7 +63,7 @@ public class PlaneController : MonoBehaviour
             return;
         }
 
-        AOAPitch = Mathf.Atan2(-LocalVelocity.x, LocalVelocity.z);
+        AOAPitch = Mathf.Atan2(-LocalVelocity.y, LocalVelocity.z);
         AOAYaw = Mathf.Atan2(LocalVelocity.x, LocalVelocity.z);
     }
 
@@ -56,9 +76,82 @@ public class PlaneController : MonoBehaviour
         lastVelocity = Velocity;
     }
 
+    public static Vector3 ScaleAll(Vector3 value, float posX, float negX, float posY, float negY, float posZ, float negZ)
+    {
+        Vector3 result = value;
+
+        if (result.x > 0) { result.x *= posX; }
+        else if (result.x < 0) { result.x *= negX; }
+
+        if (result.y > 0) { result.y *= posY; }
+        else if (result.y < 0) { result.y *= negY; }
+
+        if (result.z > 0) { result.z *= posZ; }
+        else if (result.z < 0) { result.z *= negZ; }
+
+        return result;
+    }
+
+    Vector3 CalculateLift(float angleOfAttack, Vector3 rightAxis, float liftPower, AnimationCurve aoaCurve)
+    {
+        var liftVelocity = Vector3.ProjectOnPlane(LocalVelocity, rightAxis);
+        var v2 = liftVelocity.sqrMagnitude;
+
+        var liftCoefficient = aoaCurve.Evaluate(angleOfAttack * Mathf.Rad2Deg);
+        var liftForce = v2 * liftCoefficient * liftPower;
+
+        var liftDirection = Vector3.Cross(liftVelocity.normalized, rightAxis);
+        var lift = liftDirection * liftForce;
+
+        var dragForce = liftCoefficient * liftCoefficient * this.inducedDrag;
+        var dragDirection = -liftVelocity.normalized;
+        var inducedDragVector = dragDirection * v2 * dragForce;
+
+        return lift + inducedDragVector;
+    }
+
     void UpdateThrust()
     {
         rb.AddRelativeForce(Throttle * maxThrust * Vector3.forward);
+    }
+
+    void UpdateDrag()
+    {
+        var lv = LocalVelocity;
+        var lv2 = lv.sqrMagnitude;
+
+        // Implement airbrakeDrag and flapsDrag (extra drag applied to forward velocity)
+
+        var coefficient = ScaleAll(
+            lv.normalized,
+            dragRight.Evaluate(Mathf.Abs(lv.x)), dragLeft.Evaluate(Mathf.Abs(lv.x)),
+            dragTop.Evaluate(Mathf.Abs(lv.y)), dragBottom.Evaluate(Mathf.Abs(lv.y)),
+            dragForward.Evaluate(Mathf.Abs(lv.z)), dragBack.Evaluate(Mathf.Abs(lv.z))
+            );
+
+        var drag = coefficient.magnitude * lv2 * -lv.normalized;
+
+        rb.AddRelativeForce(drag);
+    }
+
+    void UpdateLift()
+    {
+        if (LocalVelocity.sqrMagnitude < 1f) return;
+
+        float flapsLiftPower = flapsDeployed ? this.flapsLiftPower : 0;
+        float flapsAOABias = flapsDeployed ? this.flapsAOABias : 0;
+
+        var liftForce = CalculateLift(
+            AOAPitch + (flapsAOABias * Mathf.Deg2Rad),
+            Vector3.right,
+            liftPower + flapsLiftPower,
+            liftAOACurve
+            );
+
+        var yawForce = CalculateLift(AOAYaw, Vector3.up, rudderPower, rudderAOACurve);
+
+        rb.AddRelativeForce(liftForce);
+        rb.AddRelativeForce(yawForce);
     }
 
     void FixedUpdate()
@@ -70,5 +163,7 @@ public class PlaneController : MonoBehaviour
         CalculateGForce(dt);
 
         UpdateThrust();
+        UpdateDrag();
+        UpdateLift();
     }
 }
