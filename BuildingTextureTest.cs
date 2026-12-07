@@ -7,7 +7,8 @@ public class BuildingTextureTest : MonoBehaviour
 {
     [SerializeField] Material material;
 
-    float floorHeight = 2;
+    [SerializeField] Style buildingStyle = Style.Test1;
+    [SerializeField] float floorHeight = 2;
 
     MeshFilter mFilter;
     MeshRenderer mRenderer;
@@ -42,29 +43,36 @@ public class BuildingTextureTest : MonoBehaviour
 
     void BuildBuilding(List<Vertex> verts, List<int> tris)
     {
-        MeshWall(new Vector3(1, 0, 1), new Vector3(-1, 0, 1), 1, verts, tris);
-        MeshWall(new Vector3(-1, 0, -1), new Vector3(1, 0, -1), 1, verts, tris);
-        MeshWall(new Vector3(1, 0, -1), new Vector3(1, 0, 1), 1, verts, tris);
-        MeshWall(new Vector3(-1, 0, 1), new Vector3(-1, 0, -1), 1, verts, tris);
+        int floors = 1;
+
+        float a = 0; // foundation base height
+        float b = 1; // foundation top height
+        float c = b + floors * floorHeight; // wall top height
+
+        MeshWall(new Vector2(1, 1), new Vector2(-1, 1), a, b, c, verts, tris, buildingStyle);
+        MeshWall(new Vector2(-1, -1), new Vector2(1, -1), a, b, c, verts, tris, buildingStyle);
+        MeshWall(new Vector2(1, -1), new Vector2(1, 1), a, b, c, verts, tris, buildingStyle);
+        MeshWall(new Vector2(-1, 1), new Vector2(-1, -1), a, b, c, verts, tris, buildingStyle);
 
         MeshRoof(
-            new Vector3(-1, 2, 1),
-            new Vector3(1, 2, 1),
-            new Vector3(1, 2, -1),
-            new Vector3(-1, 2, -1),
-            verts, tris);
+            new Vector3(-1, c, 1),
+            new Vector3(1, c, 1),
+            new Vector3(1, c, -1),
+            new Vector3(-1, c, -1),
+            verts, tris, buildingStyle);
     }
 
-    void MeshRoof(Vector3 a, Vector3 b, Vector3 c, Vector3 d, List<Vertex> verts, List<int> tris)
+    void MeshRoof(Vector3 a, Vector3 b, Vector3 c, Vector3 d, List<Vertex> verts, List<int> tris,
+        Style style)
     {
         Vector3 normal = Vector3.up;
 
         int i = verts.Count;
 
-        float style = 0;
-        float region = 1;
-
-        Vector3 uv1 = new(style, region);
+        Vector3 uv1 = new(
+            (int)style, 
+            (int)Region.Roof
+            );
 
         verts.Add(new Vertex(
             pos: a,
@@ -103,26 +111,35 @@ public class BuildingTextureTest : MonoBehaviour
         tris.Add(i + 3);
     }
 
-    void MeshWall(Vector3 a, Vector3 b, int floors,
-        List<Vertex> verts, List<int> tris)
+    void MeshWall(Vector2 a, Vector2 b, float foundationBaseHeight, float foundationTopHeight, float wallTopHeight,
+        List<Vertex> verts, List<int> tris, Style style)
     {
-        Vector3 a1 = a + floors * floorHeight * Vector3.up;
-        Vector3 b1 = b + floors * floorHeight * Vector3.up;
+        // Base verts that are at the bottom of the foundation.
+        // The intention is that one of these will clip the terrain, instead of using more vertices
+        // to follow the terrain exactly.
+        Vector3 a1 = new(a.x, foundationBaseHeight, a.y);
+        Vector3 b1 = new(b.x, foundationBaseHeight, b.y);
 
-        Vector3 normal = Vector3.Cross(Vector3.up, b - a).normalized;
+        // Verts that are at the top of the foundation.
+        Vector3 a2 = new(a.x, foundationTopHeight, a.y);
+        Vector3 b2 = new(b.x, foundationTopHeight, b.y);
 
-        MeshWallQuad(a, a1, b1, b, verts, tris, normal);
+        // Verts that are at the top of the wall.
+        Vector3 a3 = new(a.x, wallTopHeight, a.y);
+        Vector3 b3 = new(b.x, wallTopHeight, b.y);
+
+        Vector3 normal = Vector3.Cross(Vector3.up, b1 - a1).normalized;
+
+        MeshWallQuad(a1, a2, b2, b1, verts, tris, normal, style, Region.Foundation); // foundation
+        MeshWallQuad(a2, a3, b3, b2, verts, tris, normal, style, Region.Wall); // main wall
     }
 
     void MeshWallQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d,
-        List<Vertex> verts, List<int> tris, Vector3 normal)
+        List<Vertex> verts, List<int> tris, Vector3 normal, Style style, Region region)
     {
         int i = verts.Count;
 
-        float style = 0; // 2nd style 
-        float region = 0; // 1st region in that style
-
-        Vector2 uv1 = new(style, region);
+        Vector2 uv1 = new((int)style, (int)region);
 
         verts.Add(new Vertex(
             pos: a,
@@ -212,6 +229,19 @@ public class BuildingTextureTest : MonoBehaviour
         tris.Add(i + 3);
     }
     */
+
+    public enum Style
+    {
+        Test1 = 0,
+        Test2 = 1,
+    }
+
+    public enum Region
+    {
+        Foundation = 0,
+        Wall = 1,
+        Roof = 2
+    }
 
     private class Vertex
     {
