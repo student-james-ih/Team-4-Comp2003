@@ -1,9 +1,14 @@
+using System;
 using UnityEngine;
 
 [RequireComponent (typeof(Plane))]
 public class PlaneController : MonoBehaviour
 {
                                             // working values
+    [Header("Plane")]
+    public double Speed;
+    public double ScalarGForce;
+
     [Header("Thurst")]
     public float Throttle;                  // 5
     public float maxThrust;                 // 5000
@@ -21,6 +26,10 @@ public class PlaneController : MonoBehaviour
     public AnimationCurve dragBack;
     public float inducedDrag;               // 0.02
 
+    [Header("Airbrake")]
+    public bool airbrakeDeployed;           // 1
+    public float airbrakeDrag;              
+
     [Header("Lift")]
     public float liftPower;                 // 0.05
     public AnimationCurve liftAOACurve;
@@ -29,6 +38,7 @@ public class PlaneController : MonoBehaviour
 
     [Header("Flaps")]
     public bool flapsDeployed;              // 1
+    public float flapsDrag;
     public float flapsLiftPower;            // 5
     public float flapsAOABias;              // 5
 
@@ -70,6 +80,10 @@ public class PlaneController : MonoBehaviour
         if (Input.GetKey(KeyCode.A)) { controlInput.z = Mathf.Clamp(controlInput.z += inputAcceleration.z, -inputLimits.z, inputLimits.z); }
         else if (Input.GetKey(KeyCode.D)) { controlInput.z = Mathf.Clamp(controlInput.z -= inputAcceleration.z, -inputLimits.z, inputLimits.z); }
         else { controlInput.z = Mathf.MoveTowards(controlInput.z, 0f, correctionStrength.z * Time.deltaTime); }
+
+        if (Input.GetKeyDown(KeyCode.E)) { airbrakeDeployed = !airbrakeDeployed; }
+
+        if (Input.GetKeyDown(KeyCode.F)) { flapsDeployed = !flapsDeployed; }
     }
 
     void CalculateState(float dt)
@@ -155,11 +169,14 @@ public class PlaneController : MonoBehaviour
 
         // Implement airbrakeDrag and flapsDrag (extra drag applied to forward velocity)
 
+        float airbrkaeDrag = airbrakeDeployed ? this.airbrakeDrag : 0;
+        float flapsDrag = flapsDeployed ? this.flapsDrag : 0;
+
         var coefficient = ScaleAll(
             lv.normalized,
             dragRight.Evaluate(Mathf.Abs(lv.x)), dragLeft.Evaluate(Mathf.Abs(lv.x)),
             dragTop.Evaluate(Mathf.Abs(lv.y)), dragBottom.Evaluate(Mathf.Abs(lv.y)),
-            dragForward.Evaluate(Mathf.Abs(lv.z)), dragBack.Evaluate(Mathf.Abs(lv.z))
+            dragForward.Evaluate(Mathf.Abs(lv.z)) + airbrkaeDrag + flapsDrag, dragBack.Evaluate(Mathf.Abs(lv.z))
             );
 
         var drag = coefficient.magnitude * lv2 * -lv.normalized;
@@ -204,15 +221,21 @@ public class PlaneController : MonoBehaviour
         rb.AddRelativeTorque(correction * Mathf.Deg2Rad, ForceMode.VelocityChange);
     }
 
+    void Update()
+    {
+        HandleInput();
+    }
+
     void FixedUpdate()
     {
         float dt = Time.fixedDeltaTime;
 
+        Speed = Math.Round(Velocity.magnitude, 4);
+        ScalarGForce = Math.Round(GForce.magnitude, 2);
+
         CalculateState(dt);
         CalculateAOA();
         CalculateGForce(dt);
-
-        HandleInput();
 
         UpdateThrust();
         UpdateDrag();
