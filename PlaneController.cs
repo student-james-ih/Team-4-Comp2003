@@ -1,57 +1,68 @@
+// CHECK G FORCE LIMITER IMPLEMENTATION
+
 using System;
 using UnityEngine;
+using UnityEditor;
 
 [RequireComponent (typeof(Plane))]
 public class PlaneController : MonoBehaviour
 {
-                                            // working values
+    // R/O = Read-only                      // working values
     [Header("Plane")]
-    public double Speed;
-    public double ScalarGForce;
+    public double Speed;                    // R/O
+    public double ScalarGForce;             // R/O
+    public bool hasDied;                    // R/O
 
     [Header("Thurst")]
-    public float Throttle;                  // 5
-    public float maxThrust;                 // 5000
+    public float Throttle;                  // 0
+    public float maxThrust;                 // 10000
 
     [Header("Angle of Attack")]
-    public float AOAPitch;
-    public float AOAYaw;
+    public float AOAPitch;                  // R/O
+    public float AOAYaw;                    // R/O
 
     [Header("Drag")]
-    public AnimationCurve dragRight;
-    public AnimationCurve dragLeft;
-    public AnimationCurve dragTop;
-    public AnimationCurve dragBottom;
-    public AnimationCurve dragForward;
-    public AnimationCurve dragBack;
+    public AnimationCurve dragRight;        // linear
+    public AnimationCurve dragLeft;         // linear
+    public AnimationCurve dragTop;          // linear
+    public AnimationCurve dragBottom;       // linear
+    public AnimationCurve dragForward;      // linear
+    public AnimationCurve dragBack;         // linear
     public float inducedDrag;               // 0.02
 
     [Header("Airbrake")]
-    public bool airbrakeDeployed;           // 1
-    public float airbrakeDrag;              
+    public bool airbrakeDeployed;           // 0
+    public float airbrakeDrag;              // 2
 
     [Header("Lift")]
     public float liftPower;                 // 0.05
-    public AnimationCurve liftAOACurve;
+    public AnimationCurve liftAOACurve;     // linear
     public float rudderPower;               // 0.01
-    public AnimationCurve rudderAOACurve;
+    public AnimationCurve rudderAOACurve;   // linear
 
     [Header("Flaps")]
-    public bool flapsDeployed;              // 1
-    public float flapsDrag;
+    public bool flapsDeployed;              // 0
+    public float flapsDrag;                 // 0.15
     public float flapsLiftPower;            // 5
     public float flapsAOABias;              // 5
 
     [Header("Steering")]
-    public Vector3 controlInput;
+    public Vector3 controlInput;            // R/O
     public Vector3 turnSpeed;               // 30 15 270
     public Vector3 turnAcceleration;        // 60 30 540
-    public AnimationCurve steeringCurve;
+    public AnimationCurve steeringCurve;    // linnear
+
+    [Header("GForce Limits")]
+    public float gLimit;                    // 8?
+    public float gLimitPitch;               // -4?
 
     [Header("Flight Control Parameters")]
-    public Vector3 inputAcceleration;       // 0.02 0.05 0.005
-    public Vector3 inputLimits;             // 0.75 2 0.5
-    public Vector3 correctionStrength;      // 0.25 0.5 0.1
+    public float throttleAcceleration;      // 0.05
+    public float throttleLimit;             // 10
+    public Vector3 inputAcceleration;       // 0.05 0.05 0.005
+    public Vector3 inputLimits;             // 1 1.5 0.5
+    public Vector3 correctionStrength;      // 0.75 1.5 0.5
+    public float deathSpeed;                // 100
 
     public Rigidbody rb { get; private set; }
     public Vector3 Velocity { get; private set; }
@@ -69,6 +80,11 @@ public class PlaneController : MonoBehaviour
 
     void HandleInput()
     {
+        // Throttle input
+        if (Input.GetKey(KeyCode.RightBracket)) { Throttle = Mathf.Clamp(Throttle += throttleAcceleration, 0, throttleLimit); }
+        else if (Input.GetKey(KeyCode.LeftBracket)) { Throttle = Mathf.Clamp(Throttle -= throttleAcceleration, 0, throttleLimit); }
+
+        // Direction input - Pitch, Yaw, Roll
         if (Input.GetKey(KeyCode.W)) { controlInput.x = Mathf.Clamp(controlInput.x += inputAcceleration.x, -inputLimits.x, inputLimits.x); }
         else if (Input.GetKey(KeyCode.S)) { controlInput.x = Mathf.Clamp(controlInput.x -= inputAcceleration.x, -inputLimits.x, inputLimits.x); }
         else { controlInput.x = Mathf.MoveTowards(controlInput.x, 0f, correctionStrength.x * Time.deltaTime); }
@@ -81,41 +97,13 @@ public class PlaneController : MonoBehaviour
         else if (Input.GetKey(KeyCode.D)) { controlInput.z = Mathf.Clamp(controlInput.z -= inputAcceleration.z, -inputLimits.z, inputLimits.z); }
         else { controlInput.z = Mathf.MoveTowards(controlInput.z, 0f, correctionStrength.z * Time.deltaTime); }
 
+        // Airbrake + Flaps input
         if (Input.GetKeyDown(KeyCode.E)) { airbrakeDeployed = !airbrakeDeployed; }
 
         if (Input.GetKeyDown(KeyCode.F)) { flapsDeployed = !flapsDeployed; }
     }
 
-    void CalculateState(float dt)
-    {
-        var invRotation = Quaternion.Inverse(rb.rotation);
-        Velocity = rb.linearVelocity;
-        LocalVelocity = invRotation * Velocity;
-        LocalAngularVelocity = invRotation * rb.angularVelocity;
-    }
-
-    void CalculateAOA()
-    {
-        if (LocalVelocity.sqrMagnitude < 0.1f)
-        {
-            AOAPitch = 0;
-            AOAYaw = 0;
-            return;
-        }
-
-        AOAPitch = Mathf.Atan2(-LocalVelocity.y, LocalVelocity.z);
-        AOAYaw = Mathf.Atan2(LocalVelocity.x, LocalVelocity.z);
-    }
-
-    void CalculateGForce(float dt)
-    {
-        var invRotation = Quaternion.Inverse(rb.rotation);
-        var acceleration = (Velocity - lastVelocity) / dt;
-        GForce = acceleration;
-        LocalGForce = invRotation * acceleration;
-        lastVelocity = Velocity;
-    }
-
+    // Similar to Vector3.scale but separates positive and negative values for each axis
     public static Vector3 ScaleAll(Vector3 value, float posX, float negX, float posY, float negY, float posZ, float negZ)
     {
         Vector3 result = value;
@@ -132,17 +120,43 @@ public class PlaneController : MonoBehaviour
         return result;
     }
 
+    void CalculateState(float dt)
+    {
+        // Calculate velocity
+        var invRotation = Quaternion.Inverse(rb.rotation);
+        Velocity = rb.linearVelocity;
+        LocalVelocity = invRotation * Velocity;
+        LocalAngularVelocity = invRotation * rb.angularVelocity;
+    }
+
+    void CalculateAOA()
+    {
+        // Calculate Angle of Attack for Pitch and Yaw
+        if (LocalVelocity.sqrMagnitude < 0.1f)
+        {
+            AOAPitch = 0;
+            AOAYaw = 0;
+            return;
+        }
+
+        AOAPitch = Mathf.Atan2(-LocalVelocity.y, LocalVelocity.z);
+        AOAYaw = Mathf.Atan2(LocalVelocity.x, LocalVelocity.z);
+    }
+
     Vector3 CalculateLift(float angleOfAttack, Vector3 rightAxis, float liftPower, AnimationCurve aoaCurve)
     {
         var liftVelocity = Vector3.ProjectOnPlane(LocalVelocity, rightAxis);
         var v2 = liftVelocity.sqrMagnitude;
 
+        // Adjust lift coefficient based on AOA
         var liftCoefficient = aoaCurve.Evaluate(angleOfAttack * Mathf.Rad2Deg);
         var liftForce = v2 * liftCoefficient * liftPower;
 
+        // Apply lift perpendicular to velocity
         var liftDirection = Vector3.Cross(liftVelocity.normalized, rightAxis);
         var lift = liftDirection * liftForce;
 
+        // Apply induced drag
         var dragForce = liftCoefficient * liftCoefficient * this.inducedDrag;
         var dragDirection = -liftVelocity.normalized;
         var inducedDragVector = dragDirection * v2 * dragForce;
@@ -157,6 +171,43 @@ public class PlaneController : MonoBehaviour
         return Mathf.Clamp(velocityDiff, -accel, accel);
     }
 
+    void CalculateGForce(float dt)
+    {
+        // Calculate GForce from time
+        var invRotation = Quaternion.Inverse(rb.rotation);
+        var acceleration = (Velocity - lastVelocity) / dt;
+        GForce = acceleration;
+        LocalGForce = invRotation * acceleration;
+        lastVelocity = Velocity;
+    }
+
+    Vector3 CalculateGForce(Vector3 angularVelocity, Vector3 velocity)
+    {
+        // Calculate GForce from velocity
+        return Vector3.Cross(angularVelocity, velocity);
+    }
+
+    Vector3 CalculateGForceLimit(Vector3 input)
+    {
+        return ScaleAll(input, gLimit, gLimitPitch, gLimit, gLimit, gLimit, gLimit) * 9.81f;
+    }
+
+    float CalculateGLimiter(Vector3 controlInput, Vector3 maxAngularVelocity)
+    {
+        // G limit should be reached at 100% user input even when the velocity is limited to below 100%
+        var maxInput = controlInput.normalized;
+        var limit = CalculateGForceLimit(maxInput);
+        var maxGForce = CalculateGForce(Vector3.Scale(maxInput, maxAngularVelocity), LocalVelocity);
+
+        // Find the scale factor so that >100% player input isn't mapped to 100% velocity 
+        if (maxGForce.magnitude > limit.magnitude)
+        {
+            return limit.magnitude / maxGForce.magnitude;
+        }
+
+        return 1;
+    }
+
     void UpdateThrust()
     {
         rb.AddRelativeForce(Throttle * maxThrust * Vector3.forward);
@@ -164,19 +215,19 @@ public class PlaneController : MonoBehaviour
 
     void UpdateDrag()
     {
+        // Apply force opposing thrust (drag) depending on direction of velocity
         var lv = LocalVelocity;
         var lv2 = lv.sqrMagnitude;
 
-        // Implement airbrakeDrag and flapsDrag (extra drag applied to forward velocity)
-
-        float airbrkaeDrag = airbrakeDeployed ? this.airbrakeDrag : 0;
+        // Additional drag applied when using airbrake and flaps
+        float airbrakeDrag = airbrakeDeployed ? this.airbrakeDrag : 0;
         float flapsDrag = flapsDeployed ? this.flapsDrag : 0;
 
         var coefficient = ScaleAll(
             lv.normalized,
             dragRight.Evaluate(Mathf.Abs(lv.x)), dragLeft.Evaluate(Mathf.Abs(lv.x)),
             dragTop.Evaluate(Mathf.Abs(lv.y)), dragBottom.Evaluate(Mathf.Abs(lv.y)),
-            dragForward.Evaluate(Mathf.Abs(lv.z)) + airbrkaeDrag + flapsDrag, dragBack.Evaluate(Mathf.Abs(lv.z))
+            dragForward.Evaluate(Mathf.Abs(lv.z)) + airbrakeDrag + flapsDrag, dragBack.Evaluate(Mathf.Abs(lv.z))
             );
 
         var drag = coefficient.magnitude * lv2 * -lv.normalized;
@@ -186,6 +237,7 @@ public class PlaneController : MonoBehaviour
 
     void UpdateLift()
     {
+        // Apply 'upwards' force (lift) at when flaps are deployed at the correct AOA 
         if (LocalVelocity.sqrMagnitude < 1f) return;
 
         float flapsLiftPower = flapsDeployed ? this.flapsLiftPower : 0;
@@ -206,10 +258,14 @@ public class PlaneController : MonoBehaviour
 
     void UpdateSteering(float dt)
     {
+        // Apply torque based on the player's input
         var speed = Mathf.Max(0, LocalVelocity.z);
         var steeringPower = steeringCurve.Evaluate(speed);
 
-        var targetAV = Vector3.Scale(controlInput, turnSpeed * steeringPower);
+        // Limit the user inputs based on the GForce limits
+        var gForceScaling = CalculateGLimiter(controlInput, turnSpeed * Mathf.Deg2Rad * steeringPower);
+
+        var targetAV = Vector3.Scale(controlInput, turnSpeed * steeringPower * gForceScaling);
         var av = LocalAngularVelocity * Mathf.Rad2Deg;
 
         var correction = new Vector3(
@@ -221,13 +277,26 @@ public class PlaneController : MonoBehaviour
         rb.AddRelativeTorque(correction * Mathf.Deg2Rad, ForceMode.VelocityChange);
     }
 
+    void OnCollisionEnter(Collision collision)
+    {
+        // Crude collision detection with the ground
+        // Will need to be updated with better death detection
+        if (Speed > deathSpeed)
+        {
+            hasDied = true;
+            UnityEditor.EditorApplication.isPlaying = false;
+        }
+    }
+
     void Update()
     {
+        // Input should't be handled on physics updates
         HandleInput();
     }
 
     void FixedUpdate()
     {
+        // Main loop
         float dt = Time.fixedDeltaTime;
 
         Speed = Math.Round(Velocity.magnitude, 4);
@@ -241,8 +310,5 @@ public class PlaneController : MonoBehaviour
         UpdateDrag();
         UpdateLift();
         UpdateSteering(dt);
-
-        // Implement G Force Limiter
-
     }
 }
